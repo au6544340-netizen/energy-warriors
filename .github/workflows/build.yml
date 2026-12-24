@@ -1,0 +1,199 @@
+name: Build mod
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Write files and build
+        run: |
+          set -e
+          curl -fLo mdk.zip https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.4.0/forge-1.20.1-47.4.0-mdk.zip
+          unzip -q mdk.zip -d mod
+          cd mod
+          rm -rf src
+          sed -i 's/^mod_id=.*/mod_id=energywarriors/; s/^mod_group_id=.*/mod_group_id=com.yalya.energy/' gradle.properties
+          mkdir -p src/main/java/com/yalya/energy
+          cat > src/main/java/com/yalya/energy/EnergyMod.java <<'EOF'
+          package com.yalya.energy;
+
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.core.particles.*;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.server.level.ServerLevel;
+          import net.minecraft.world.*;
+          import net.minecraft.world.effect.*;
+          import net.minecraft.world.entity.*;
+          import net.minecraft.world.entity.player.Player;
+          import net.minecraft.world.item.*;
+          import net.minecraft.world.level.Level;
+          import net.minecraft.world.phys.*;
+          import net.minecraftforge.common.MinecraftForge;
+          import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
+          import net.minecraftforge.event.entity.player.PlayerEvent;
+          import net.minecraftforge.eventbus.api.IEventBus;
+          import net.minecraftforge.fml.common.Mod;
+          import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
+          import net.minecraftforge.registries.*;
+          import java.util.List;
+
+          @Mod("energywarriors")
+          public class EnergyMod {
+              static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, "energywarriors");
+              static final List<RegistryObject<Item>> ALL = List.of(
+                  ITEMS.register("human", () -> new Core("human")),
+                  ITEMS.register("storm", () -> new Core("storm")),
+                  ITEMS.register("flame", () -> new Core("flame")),
+                  ITEMS.register("crystal", () -> new Core("crystal")),
+                  ITEMS.register("energy", Orb::new));
+
+              public EnergyMod() {
+                  IEventBus bus = FMLJavaModLoadingContext.get().getModEventBus();
+                  ITEMS.register(bus);
+                  bus.addListener((BuildCreativeModeTabContentsEvent e) -> {
+                      if (e.getTabKey() == CreativeModeTabs.COMBAT) ALL.forEach(e::accept);
+                  });
+                  MinecraftForge.EVENT_BUS.addListener((PlayerEvent.Clone e) -> {
+                      var old = e.getOriginal().getPersistentData();
+                      var now = e.getEntity().getPersistentData();
+                      now.putString("ewRace", old.getString("ewRace"));
+                      now.putInt("ewEnergy", old.getInt("ewEnergy"));
+                  });
+              }
+
+              static void say(Player p, String text) {
+                  p.displayClientMessage(Component.literal(text), true);
+              }
+
+              static class Core extends Item {
+                  final String race;
+                  Core(String race) { super(new Item.Properties().stacksTo(1)); this.race = race; }
+                  @Override
+                  public InteractionResultHolder<ItemStack> use(Level level, Player p, InteractionHand hand) {
+                      if (!level.isClientSide) {
+                          p.getPersistentData().putString("ewRace", race);
+                          say(p, "Race: " + race);
+                      }
+                      return InteractionResultHolder.success(p.getItemInHand(hand));
+                  }
+              }
+
+              // Sneak + hold = charge. Use = energy blast (25 energy).
+              static class Orb extends Item {
+                  Orb() { super(new Item.Properties().stacksTo(1)); }
+                  @Override public int getUseDuration(ItemStack s) { return 72000; }
+                  @Override public UseAnim getUseAnimation(ItemStack s) { return UseAnim.BOW; }
+
+                  @Override
+                  public InteractionResultHolder<ItemStack> use(Level level, Player p, InteractionHand hand) {
+                      ItemStack stack = p.getItemInHand(hand);
+                      if (p.isShiftKeyDown()) {
+                          p.startUsingItem(hand);
+                          return InteractionResultHolder.consume(stack);
+                      }
+                      if (level instanceof ServerLevel s) blast(s, p);
+                      return InteractionResultHolder.success(stack);
+                  }
+
+                  @Override
+                  public void onUseTick(Level level, LivingEntity who, ItemStack stack, int left) {
+                      if (level instanceof ServerLevel s && who instanceof Player p) {
+                          int e = Math.min(100, p.getPersistentData().getInt("ewEnergy") + 1);
+                          p.getPersistentData().putInt("ewEnergy", e);
+                          s.sendParticles(ParticleTypes.END_ROD, p.getX(), p.getY() + 1, p.getZ(), 3, 0.4, 0.7, 0.4, 0.02);
+                          say(p, "Energy: " + e + " / 100");
+                      }
+                  }
+
+                  void blast(ServerLevel level, Player p) {
+                      String race = p.getPersistentData().getString("ewRace");
+                      int energy = p.getPersistentData().getInt("ewEnergy");
+                      if (race.isEmpty()) { say(p, "Choose a race first"); return; }
+                      if (energy < 25) { say(p, "Not enough energy: " + energy); return; }
+                      p.getPersistentData().putInt("ewEnergy", energy - 25);
+
+                      ParticleOptions fx = switch (race) {
+                          case "storm" -> ParticleTypes.ELECTRIC_SPARK;
+                          case "flame" -> ParticleTypes.FLAME;
+                          case "crystal" -> ParticleTypes.SNOWFLAKE;
+                          default -> ParticleTypes.END_ROD;
+                      };
+                      Vec3 eye = p.getEyePosition(), look = p.getLookAngle(), pos = eye;
+                      for (int d = 1; d <= 30; d++) {
+                          pos = eye.add(look.scale(d));
+                          level.sendParticles(fx, pos.x, pos.y, pos.z, 6, 0.15, 0.15, 0.15, 0.01);
+                          BlockPos b = BlockPos.containing(pos);
+                          boolean wall = !level.getBlockState(b).getCollisionShape(level, b).isEmpty();
+                          boolean hit = !level.getEntitiesOfClass(LivingEntity.class,
+                                  new AABB(pos, pos).inflate(0.8), x -> x != p).isEmpty();
+                          if (wall || hit) break;
+                      }
+                      level.sendParticles(ParticleTypes.EXPLOSION, pos.x, pos.y, pos.z, 4, 0.5, 0.5, 0.5, 0);
+                      for (LivingEntity t : level.getEntitiesOfClass(LivingEntity.class,
+                              new AABB(pos, pos).inflate(2.5), x -> x != p)) {
+                          t.hurt(p.damageSources().playerAttack(p), race.equals("human") ? 12 : 8);
+                          if (race.equals("flame")) t.setSecondsOnFire(5);
+                          if (race.equals("crystal"))
+                              t.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 100, 3));
+                      }
+                      if (race.equals("storm")) {
+                          LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level);
+                          if (bolt != null) { bolt.moveTo(pos); level.addFreshEntity(bolt); }
+                      }
+                  }
+              }
+          }
+          EOF
+          mkdir -p src/main/resources/META-INF
+          cat > src/main/resources/META-INF/mods.toml <<'EOF'
+          modLoader="javafml"
+          loaderVersion="[47,)"
+          license="All Rights Reserved"
+          [[mods]]
+          modId="energywarriors"
+          version="1.0"
+          displayName="Energy Warriors"
+          EOF
+          mkdir -p src/main/resources
+          cat > src/main/resources/pack.mcmeta <<'EOF'
+          {"pack":{"description":"Energy Warriors","pack_format":15}}
+          EOF
+          mkdir -p src/main/resources/assets/energywarriors/models/item
+          cat > src/main/resources/assets/energywarriors/models/item/human.json <<'EOF'
+          {"parent": "item/generated", "textures": {"layer0": "minecraft:item/nether_star"}}
+          EOF
+          mkdir -p src/main/resources/assets/energywarriors/models/item
+          cat > src/main/resources/assets/energywarriors/models/item/storm.json <<'EOF'
+          {"parent": "item/generated", "textures": {"layer0": "minecraft:item/prismarine_crystals"}}
+          EOF
+          mkdir -p src/main/resources/assets/energywarriors/models/item
+          cat > src/main/resources/assets/energywarriors/models/item/flame.json <<'EOF'
+          {"parent": "item/generated", "textures": {"layer0": "minecraft:item/blaze_powder"}}
+          EOF
+          mkdir -p src/main/resources/assets/energywarriors/models/item
+          cat > src/main/resources/assets/energywarriors/models/item/crystal.json <<'EOF'
+          {"parent": "item/generated", "textures": {"layer0": "minecraft:item/diamond"}}
+          EOF
+          mkdir -p src/main/resources/assets/energywarriors/models/item
+          cat > src/main/resources/assets/energywarriors/models/item/energy.json <<'EOF'
+          {"parent": "item/generated", "textures": {"layer0": "minecraft:item/heart_of_the_sea"}}
+          EOF
+          mkdir -p src/main/resources/assets/energywarriors/lang
+          cat > src/main/resources/assets/energywarriors/lang/en_us.json <<'EOF'
+          {"item.energywarriors.human": "Human Core", "item.energywarriors.storm": "Storm Core", "item.energywarriors.flame": "Flame Core", "item.energywarriors.crystal": "Crystal Core", "item.energywarriors.energy": "Energy Orb"}
+          EOF
+          mkdir -p src/main/resources/assets/energywarriors/lang
+          cat > src/main/resources/assets/energywarriors/lang/ar_sa.json <<'EOF'
+          {"item.energywarriors.human": "جوهر البشر", "item.energywarriors.storm": "جوهر العاصفة", "item.energywarriors.flame": "جوهر اللهب", "item.energywarriors.crystal": "جوهر البلور", "item.energywarriors.energy": "كرة الطاقة"}
+          EOF
+          chmod +x gradlew
+          ./gradlew build --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: energy-warriors
+          path: mod/build/libs/*.jar
