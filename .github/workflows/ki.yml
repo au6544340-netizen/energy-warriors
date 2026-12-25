@@ -1,0 +1,29 @@
+name: Build Ki Saga
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Build
+        run: |
+          set -e
+          curl -fLo mdk.zip https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.4.0/forge-1.20.1-47.4.0-mdk.zip
+          unzip -q mdk.zip -d build-mod
+          unzip -q dragon-ball-minecraft-mod*.zip 'mod/*' -d input
+          rm -rf build-mod/src
+          cp -r input/mod/src build-mod/src
+          cd build-mod
+          sed -i 's/^mod_id=.*/mod_id=kisaga/; s/^mod_group_id=.*/mod_group_id=com.kisaga/' gradle.properties
+          chmod +x gradlew
+          ./gradlew build --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ki-saga
+          path: build-mod/build/libs/*.jar
