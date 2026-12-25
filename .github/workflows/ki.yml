@@ -20,6 +20,7 @@ jobs:
           rm -rf build-mod/src
           cp -r input/mod/src build-mod/src
           mkdir -p build-mod/src/main/java/com/kisaga/addon build-mod/src/main/resources/assets/kisaga/models/item
+
           cat > build-mod/src/main/java/com/kisaga/addon/Heroes.java <<'EOF'
           package com.kisaga.addon;
 
@@ -47,7 +48,6 @@ jobs:
           import java.util.UUID;
 
           public class Heroes {
-              // name, required level, health, attack, speed
               public static final String[][] LIST = {
                   {"Raio", "1", "1.1", "1.2", "1.15"},
                   {"Saku", "1", "0.9", "1.0", "1.1"},
@@ -103,7 +103,6 @@ jobs:
 
                   @SubscribeEvent
                   public static void login(PlayerEvent.PlayerLoggedInEvent e) {
-                      var d = e.getEntity().getPersistentData();
                       Item item = ForgeRegistries.ITEMS.getValue(SCROLL);
                       if (item != null && !e.getEntity().getInventory().contains(new ItemStack(item)))
                           e.getEntity().getInventory().add(new ItemStack(item));
@@ -137,6 +136,7 @@ jobs:
               }
           }
           EOF
+
           cat > build-mod/src/main/java/com/kisaga/addon/HeroScreen.java <<'EOF'
           package com.kisaga.addon;
 
@@ -183,9 +183,11 @@ jobs:
               public boolean isPauseScreen() { return false; }
           }
           EOF
+
           cat > build-mod/src/main/resources/assets/kisaga/models/item/hero_scroll.json <<'EOF'
           {"parent":"item/generated","textures":{"layer0":"minecraft:item/writable_book"}}
           EOF
+
           cat > build-mod/src/main/java/com/kisaga/addon/StarBuster.java <<'EOF'
           package com.kisaga.addon;
 
@@ -234,7 +236,6 @@ jobs:
                   level.sendParticles(WHITE, c.x, c.y, c.z, 12, r * 0.3, r * 0.3, r * 0.3, 0);
               }
 
-              // charge 0.4 .. 3.5 blocks over 5 seconds
               static double size(int ticks) { return 0.4 + 3.1 * Math.min(1, ticks / 100.0); }
 
               static class Buster extends Item {
@@ -316,9 +317,11 @@ jobs:
               }
           }
           EOF
+
           cat > build-mod/src/main/resources/assets/kisaga/models/item/star_buster.json <<'EOF'
           {"parent":"item/generated","textures":{"layer0":"minecraft:item/heart_of_the_sea"}}
           EOF
+
           cat > build-mod/src/main/java/com/kisaga/addon/Planets.java <<'EOF'
           package com.kisaga.addon;
 
@@ -363,4 +366,7 @@ jobs:
                       case 2 -> n > 0.4 ? Blocks.RED_TERRACOTTA : Blocks.ORANGE_TERRACOTTA;
                       case 3 -> switch (Math.floorMod((int) Math.floor((y + Math.sin(x * 0.4)) / 3), 3)) {
                           case 0 -> Blocks.BROWN_TERRACOTTA;
-     
+                          case 1 -> Blocks.YELLOW_TERRACOTTA;
+                          default -> Blocks.WHITE_TERRACOTTA;
+                      };
+                      case 4 -> n
