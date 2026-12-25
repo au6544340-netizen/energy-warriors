@@ -367,13 +367,12 @@ jobs:
                       case 3 -> switch (Math.floorMod((int) Math.floor((y + Math.sin(x * 0.4)) / 3), 3)) {
                           case 0 -> Blocks.BROWN_TERRACOTTA;
                           case 1 -> Blocks.YELLOW_TERRACOTTA;
-                          default -> Blocks.WHITE_TERRACOTTA;
-                      };
-                      case 4 -> n                      case 4 -> n > 0.4 ? Blocks.ICE : Blocks.LIGHT_BLUE_CONCRETE;
-                      default -> Blocks.GLOWSTONE;
-                  };
-              }
+                          default -> Blocks.WHITE_TERRACOTTA
+                      case 4 -> n > 0.4 ? Blocks.ICE : Blocks.LIGHT_BLUE_CONCRETE;
+default -> Blocks.GLOWSTONE;
 
+}
+}
               public static boolean hit(ServerLevel level, Vec3 pos, double radius) {
                   for (var it = ALL.iterator(); it.hasNext(); ) {
                       Planet p = it.next();
