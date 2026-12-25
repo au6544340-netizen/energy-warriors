@@ -1,3 +1,4 @@
+
 name: Build Ki Saga
 on:
   workflow_dispatch:
@@ -19,6 +20,173 @@ jobs:
           unzip -q dragon-ball-minecraft-mod*.zip 'mod/*' -d input
           rm -rf build-mod/src
           cp -r input/mod/src build-mod/src
+          mkdir -p build-mod/src/main/java/com/kisaga/addon build-mod/src/main/resources/assets/kisaga/models/item
+          cat > build-mod/src/main/java/com/kisaga/addon/Heroes.java <<'EOF'
+          package com.kisaga.addon;
+
+          import com.mojang.brigadier.arguments.IntegerArgumentType;
+          import net.minecraft.commands.Commands;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.world.InteractionHand;
+          import net.minecraft.world.InteractionResultHolder;
+          import net.minecraft.world.entity.ai.attributes.*;
+          import net.minecraft.world.entity.player.Player;
+          import net.minecraft.world.item.Item;
+          import net.minecraft.world.item.ItemStack;
+          import net.minecraft.world.level.Level;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.event.RegisterCommandsEvent;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.event.entity.player.PlayerEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.DistExecutor;
+          import net.minecraftforge.fml.common.Mod;
+          import net.minecraftforge.registries.ForgeRegistries;
+          import net.minecraftforge.registries.RegisterEvent;
+          import java.util.UUID;
+
+          public class Heroes {
+              // name, required level, health, attack, speed
+              public static final String[][] LIST = {
+                  {"Raio", "1", "1.1", "1.2", "1.15"},
+                  {"Saku", "1", "0.9", "1.0", "1.1"},
+                  {"Nakuri", "1", "1.2", "1.1", "1.0"},
+                  {"Takiro", "4", "1.0", "1.25", "1.1"},
+                  {"Zakaris", "6", "1.05", "1.3", "1.2"},
+                  {"Nova18", "10", "1.0", "1.1", "1.25"},
+                  {"Zorkus", "12", "1.0", "1.4", "1.4"},
+                  {"Kobalt", "15", "1.1", "1.3", "1.3"},
+                  {"Globbo", "20", "2.0", "1.2", "0.9"},
+                  {"Braxis", "25", "1.6", "1.8", "0.9"},
+                  {"Wiskar", "30", "1.5", "1.3", "1.8"},
+                  {"Oron", "40", "2.5", "2.0", "1.5"}
+              };
+              static final ResourceLocation SCROLL = new ResourceLocation("kisaga", "hero_scroll");
+
+              static class Scroll extends Item {
+                  Scroll() { super(new Item.Properties().stacksTo(1)); }
+                  @Override public Component getName(ItemStack s) { return Component.literal("Hero Scroll"); }
+                  @Override
+                  public InteractionResultHolder<ItemStack> use(Level level, Player p, InteractionHand hand) {
+                      if (level.isClientSide) DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> HeroScreen.open());
+                      return InteractionResultHolder.success(p.getItemInHand(hand));
+                  }
+              }
+
+              @Mod.EventBusSubscriber(modid = "kisaga", bus = Mod.EventBusSubscriber.Bus.MOD)
+              public static class Setup {
+                  @SubscribeEvent
+                  public static void register(RegisterEvent e) {
+                      e.register(ForgeRegistries.Keys.ITEMS, SCROLL, () -> new Scroll());
+                  }
+              }
+
+              @Mod.EventBusSubscriber(modid = "kisaga")
+              public static class Events {
+                  @SubscribeEvent
+                  public static void commands(RegisterCommandsEvent e) {
+                      e.getDispatcher().register(Commands.literal("hero").then(
+                          Commands.argument("id", IntegerArgumentType.integer(0, LIST.length - 1)).executes(c -> {
+                              ServerPlayer p = c.getSource().getPlayerOrException();
+                              int id = IntegerArgumentType.getInteger(c, "id");
+                              int need = Integer.parseInt(LIST[id][1]);
+                              if (p.experienceLevel < need && !p.isCreative()) {
+                                  p.displayClientMessage(Component.literal("Need level " + need), true);
+                                  return 0;
+                              }
+                              p.getPersistentData().putInt("kisagaHero", id + 1);
+                              p.displayClientMessage(Component.literal("Hero: " + LIST[id][0]), true);
+                              return 1;
+                          })));
+                  }
+
+                  @SubscribeEvent
+                  public static void login(PlayerEvent.PlayerLoggedInEvent e) {
+                      var d = e.getEntity().getPersistentData();
+                      Item item = ForgeRegistries.ITEMS.getValue(SCROLL);
+                      if (item != null && !e.getEntity().getInventory().contains(new ItemStack(item)))
+                          e.getEntity().getInventory().add(new ItemStack(item));
+                  }
+
+                  @SubscribeEvent
+                  public static void clone(PlayerEvent.Clone e) {
+                      e.getEntity().getPersistentData().putInt("kisagaHero",
+                              e.getOriginal().getPersistentData().getInt("kisagaHero"));
+                  }
+
+                  @SubscribeEvent
+                  public static void tick(TickEvent.PlayerTickEvent e) {
+                      if (e.phase != TickEvent.Phase.END || !(e.player instanceof ServerPlayer p) || p.tickCount % 20 != 0) return;
+                      int id = p.getPersistentData().getInt("kisagaHero") - 1;
+                      if (id < 0 || id >= LIST.length) return;
+                      boost(p, Attributes.MAX_HEALTH, 1, 20 * (Double.parseDouble(LIST[id][2]) - 1), AttributeModifier.Operation.ADDITION);
+                      boost(p, Attributes.ATTACK_DAMAGE, 2, Double.parseDouble(LIST[id][3]) - 1, AttributeModifier.Operation.MULTIPLY_TOTAL);
+                      boost(p, Attributes.MOVEMENT_SPEED, 3, Double.parseDouble(LIST[id][4]) - 1, AttributeModifier.Operation.MULTIPLY_TOTAL);
+                  }
+
+                  static void boost(ServerPlayer p, Attribute a, int n, double amount, AttributeModifier.Operation op) {
+                      UUID id = new UUID(0x6b69736167614865L, n);
+                      var at = p.getAttribute(a);
+                      if (at == null) return;
+                      var old = at.getModifier(id);
+                      if (old != null && old.getAmount() == amount) return;
+                      at.removeModifier(id);
+                      at.addTransientModifier(new AttributeModifier(id, "kisaga_hero", amount, op));
+                  }
+              }
+          }
+          EOF
+          cat > build-mod/src/main/java/com/kisaga/addon/HeroScreen.java <<'EOF'
+          package com.kisaga.addon;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+
+          public class HeroScreen extends Screen {
+              final int page;
+
+              HeroScreen(int page) { super(Component.literal("Heroes")); this.page = page; }
+
+              static void open() { Minecraft.getInstance().setScreen(new HeroScreen(0)); }
+
+              @Override
+              protected void init() {
+                  int pages = (Heroes.LIST.length + 11) / 12;
+                  for (int i = page * 12; i < Math.min(Heroes.LIST.length, page * 12 + 12); i++) {
+                      int n = i - page * 12, id = i;
+                      add(Heroes.LIST[i][0] + " (Lv " + Heroes.LIST[i][1] + ")",
+                              width / 2 - 154 + (n % 3) * 104, 28 + (n / 3) * 24, 100, () -> {
+                                  minecraft.player.connection.sendCommand("hero " + id);
+                                  onClose();
+                              });
+                  }
+                  add("< Back", width / 2 - 104, 130, 100, () -> minecraft.setScreen(new HeroScreen((page + pages - 1) % pages)));
+                  add("Next >", width / 2 + 4, 130, 100, () -> minecraft.setScreen(new HeroScreen((page + 1) % pages)));
+              }
+
+              void add(String text, int x, int y, int w, Runnable action) {
+                  addRenderableWidget(Button.builder(Component.literal(text), b -> action.run()).bounds(x, y, w, 20).build());
+              }
+
+              @Override
+              public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
+                  renderBackground(g);
+                  g.drawCenteredString(font, "Choose your hero", width / 2, 12, 0xFFD700);
+                  super.render(g, mouseX, mouseY, partial);
+              }
+
+              @Override
+              public boolean isPauseScreen() { return false; }
+          }
+          EOF
+          cat > build-mod/src/main/resources/assets/kisaga/models/item/hero_scroll.json <<'EOF'
+          {"parent":"item/generated","textures":{"layer0":"minecraft:item/writable_book"}}
+          EOF
           cd build-mod
           sed -i 's/^mod_id=.*/mod_id=kisaga/; s/^mod_group_id=.*/mod_group_id=com.kisaga/' gradle.properties
           chmod +x gradlew
