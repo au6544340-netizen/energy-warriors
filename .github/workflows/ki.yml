@@ -369,4 +369,88 @@ jobs:
                           case 1 -> Blocks.YELLOW_TERRACOTTA;
                           default -> Blocks.WHITE_TERRACOTTA;
                       };
-                      case 4 -> n
+                      case 4 -> n                      case 4 -> n > 0.4 ? Blocks.ICE : Blocks.LIGHT_BLUE_CONCRETE;
+                      default -> Blocks.GLOWSTONE;
+                  };
+              }
+
+              public static boolean hit(ServerLevel level, Vec3 pos, double radius) {
+                  for (var it = ALL.iterator(); it.hasNext(); ) {
+                      Planet p = it.next();
+                      if (p.level() == level && p.center().distanceTo(pos) <= p.radius() + radius) {
+                          for (BlockPos bp : p.blocks()) level.setBlock(bp, Blocks.AIR.defaultBlockState(), 3);
+                          level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, p.center().x, p.center().y, p.center().z, 6, 3, 3, 3, 0);
+                          level.playSound(null, BlockPos.containing(p.center()), SoundEvents.GENERIC_EXPLODE, SoundSource.BLOCKS, 4f, 0.7f);
+                          it.remove();
+                          return true;
+                      }
+                  }
+                  return false;
+              }
+
+              static class Maker extends Item {
+                  Maker() { super(new Item.Properties().stacksTo(1)); }
+                  @Override public Component getName(ItemStack s) { return Component.literal("Planet Maker"); }
+                  @Override
+                  public InteractionResultHolder<ItemStack> use(Level level, Player p, InteractionHand hand) {
+                      if (!(level instanceof ServerLevel s)) return InteractionResultHolder.success(p.getItemInHand(hand));
+                      int type = (int) (s.getGameTime() % NAMES.length);
+                      int r = RADIUS[type];
+                      Vec3 c = p.position().add(p.getLookAngle().scale(r + 6));
+                      List<BlockPos> placed = new ArrayList<>();
+                      BlockPos origin = BlockPos.containing(c);
+                      for (int dx = -r; dx <= r; dx++) {
+                          for (int dy = -r; dy <= r; dy++) {
+                              for (int dz = -r; dz <= r; dz++) {
+                                  if (dx * dx + dy * dy + dz * dz <= r * r) {
+                                      BlockPos bp = origin.offset(dx, dy, dz);
+                                      s.setBlock(bp, color(type, dx, dy, dz, r).defaultBlockState(), 3);
+                                      placed.add(bp);
+                                  }
+                              }
+                          }
+                      }
+                      ALL.add(new Planet(s, c, r, NAMES[type], placed));
+                      if (p instanceof ServerPlayer sp) sp.displayClientMessage(Component.literal("Created " + NAMES[type]), true);
+                      return InteractionResultHolder.success(p.getItemInHand(hand));
+                  }
+              }
+
+              @Mod.EventBusSubscriber(modid = "kisaga", bus = Mod.EventBusSubscriber.Bus.MOD)
+              public static class Setup {
+                  @SubscribeEvent
+                  public static void register(RegisterEvent e) {
+                      e.register(ForgeRegistries.Keys.ITEMS, ID, () -> new Maker());
+                  }
+              }
+
+              @Mod.EventBusSubscriber(modid = "kisaga")
+              public static class Events {
+                  @SubscribeEvent
+                  public static void login(PlayerEvent.PlayerLoggedInEvent e) {
+                      Item item = ForgeRegistries.ITEMS.getValue(ID);
+                      if (item != null && !e.getEntity().getInventory().contains(new ItemStack(item)))
+                          e.getEntity().getInventory().add(new ItemStack(item));
+                  }
+              }
+          }
+          EOF
+
+          cat > build-mod/src/main/resources/assets/kisaga/models/item/planet_maker.json <<'EOF'
+          {"parent":"item/generated","textures":{"layer0":"minecraft:item/ender_eye"}}
+          EOF
+
+          cd build-mod
+          chmod +x gradlew
+          ./gradlew build --no-daemon
+
+      - name: Upload Mod JAR
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ki-saga
+          path: |
+            build-mod/build/libs/*.jar
+            !build-mod/build/libs/*-sources.jar
+          if-no-files-found: warn
+       
